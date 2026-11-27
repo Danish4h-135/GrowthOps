@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+*.log
+*.tmp
+push-to-github.bat
+commit-message.txt
+push-log.txt

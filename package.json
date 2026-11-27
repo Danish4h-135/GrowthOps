@@ -1,0 +1,18 @@
+{
+  "name": "growthops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GrowthOps – multi-tenant hospitality communication & automation platform. OTA layer with Booking.com Connectivity API (TEST) as first provider.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test",
+    "test:bookingcom:real": "node scripts/run-real-tests.js",
+    "seed:demo": "node scripts/cli.js seed-demo",
+    "user:create": "node scripts/cli.js create-user"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
