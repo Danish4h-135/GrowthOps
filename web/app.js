@@ -77,7 +77,7 @@ function renderLogin() {
 // ------------------------------------------------------------ integrations
 async function renderIntegrations(main) {
   main.append(h('h1', {}, 'Integrations'));
-  if (me.manualActions?.length) main.append(h('div', { class: 'banner' }, h('strong', {}, 'Booking.com TEST not available. '), me.manualActions.join(' · ')));
+  if (me.manualActions?.length) main.append(h('div', { class: 'banner' }, h('strong', {}, 'Setup notes: '), me.manualActions.join(' · ')));
   const [props, integs] = await Promise.all([api('/api/properties'), api('/api/integrations')]);
   if (!props.data.length) main.append(h('p', { class: 'muted' }, 'No properties in this organization yet.'));
   for (const p of props.data) {
@@ -85,26 +85,54 @@ async function renderIntegrations(main) {
     main.append(section);
     const forProp = integs.data.filter((i) => i.propertyIdInternal === p.id);
     for (const i of forProp) section.append(integrationCard(i));
-    const used = new Set(forProp.map((i) => i.environment));
-    const envs = me.environments.filter((e) => !used.has(e));
-    if (isAdmin() && envs.length) section.append(connectForm(p, envs));
+    const used = new Set(forProp.map((i) => `${i.provider}|${i.environment}`));
+    const options = Object.entries(me.providers ?? {}).flatMap(([prov, envs]) => envs.filter((e) => !used.has(`${prov}|${e}`)).map((e) => ({ prov, env: e })))
+      .sort((a, b) => (a.prov === 'CHANNEX' ? 0 : 1) - (b.prov === 'CHANNEX' ? 0 : 1));
+    if (isAdmin() && options.length) section.append(connectForm(p, options));
   }
 }
 
-function connectForm(property, envs) {
-  const env = h('select', {}, envs.map((e) => h('option', { value: e }, e === 'MOCK' ? 'MOCK (simulated)' : e)));
-  const ext = h('input', { placeholder: 'Booking.com property ID', inputmode: 'numeric', pattern: '[0-9]{1,12}', required: true });
+const PROVIDER_NAMES = { CHANNEX: 'Channex – Booking.com & other OTAs', BOOKING_COM: 'Booking.com (direct)' };
+const ENV_NAMES = { MOCK: 'MOCK (simulated)', TEST: 'TEST', PRODUCTION: 'PRODUCTION' };
+
+function connectForm(property, options) {
+  const choice = h('select', {}, options.map((o, i) => h('option', { value: String(i) },
+    `${PROVIDER_NAMES[o.prov] ?? o.prov} · ${o.prov === 'CHANNEX' && o.env === 'TEST' ? 'TEST (Channex staging)' : ENV_NAMES[o.env] ?? o.env}`)));
+  const slot = h('span', { class: 'row' });
   const out = h('div', { class: 'result', hidden: true });
+  const show = (t) => { out.textContent = t; out.hidden = false; };
+  let getExt = () => '';
+  const renderField = async () => {
+    const o = options[Number(choice.value)];
+    if (o.prov === 'CHANNEX') {
+      const sel = h('select', { required: true }, h('option', { value: '' }, 'Loading Channex properties…'));
+      slot.replaceChildren(sel);
+      getExt = () => sel.value;
+      const r = await api('/api/providers/channex/properties');
+      if (!r.ok) { sel.replaceChildren(h('option', { value: '' }, 'Could not load properties')); show(`${r.data.category}: ${r.data.message}`); return; }
+      if (!r.data.length) { sel.replaceChildren(h('option', { value: '' }, 'No properties in your Channex account')); show('Create a property in Channex staging first (staging.channex.io → Properties).'); return; }
+      sel.replaceChildren(...r.data.map((p) => h('option', { value: p.id }, `${p.title ?? p.id}${p.currency ? ` (${p.currency})` : ''}`)));
+    } else {
+      const input = h('input', { placeholder: 'Booking.com property ID', inputmode: 'numeric', pattern: '[0-9]{1,12}', required: true });
+      slot.replaceChildren(input);
+      getExt = () => input.value.trim();
+    }
+  };
+  choice.addEventListener('change', renderField);
+  renderField();
   return h('div', { class: 'panel' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Booking.com'), h('span', { class: 'badge' }, 'Not connected')),
+    h('div', { class: 'card-head' }, h('h2', {}, 'Connect an OTA'), h('span', { class: 'badge' }, 'Not connected')),
     h('form', { class: 'row', onsubmit: async (e) => {
       e.preventDefault();
-      const c = await api('/api/integrations', { method: 'POST', body: { propertyId: property.id, provider: 'BOOKING_COM', environment: env.value, externalPropertyId: ext.value.trim() } });
-      if (!c.ok) { out.textContent = `${c.data.category}: ${c.data.message}`; out.hidden = false; return; }
+      const o = options[Number(choice.value)];
+      if (!getExt()) return show('Choose a property first.');
+      show('Connecting…');
+      const c = await api('/api/integrations', { method: 'POST', body: { propertyId: property.id, provider: o.prov, environment: o.env, externalPropertyId: getExt() } });
+      if (!c.ok) return show(`${c.data.category}: ${c.data.message}`);
       const k = await api(`/api/integrations/${c.data.id}/connect`, { method: 'POST' });
-      if (!k.ok) { out.textContent = `Created, but connecting failed – ${k.data.category}: ${k.data.message}`; out.hidden = false; }
+      if (!k.ok) show(`Created, but connecting failed – ${k.data.category}: ${k.data.message}`);
       render();
-    } }, env, ext, h('button', { class: 'primary', type: 'submit' }, 'Connect')),
+    } }, choice, slot, h('button', { class: 'primary', type: 'submit' }, 'Connect')),
     out);
 }
 
@@ -124,7 +152,7 @@ function integrationCard(health) {
       const d = r.data;
       show(d.status === 'ERROR' || !r.ok
         ? `Connection test failed\n${d.error?.category ?? d.category}: ${d.error?.message ?? d.message}${d.error?.providerRequestId ? `\nBooking.com request id: ${d.error.providerRequestId}` : ''}`
-        : `Provider: ${d.provider}\nEnvironment: ${d.environment}\nStatus: ${d.status}\nAuthentication: ${d.authentication}\nProperty: ${d.propertyName ?? ''} (${d.propertyId})\nCapabilities: ${(d.capabilities ?? []).join(', ') || 'none'}${d.simulated ? '\n(simulated provider – not Booking.com)' : ''}`);
+        : `Provider: ${d.provider === 'CHANNEX' ? 'Channex' : d.provider}\nEnvironment: ${d.environment}\nStatus: ${d.status}\nAuthentication: ${d.authentication}\nProperty: ${d.propertyName ?? ''} (${d.propertyId})\nCapabilities: ${(d.capabilities ?? []).join(', ') || 'none'}${d.simulated ? '\n(simulated provider – not Booking.com)' : ''}`);
       setTimeout(render, 1200);
     } }, 'Test connection'),
     h('button', { disabled: health.status !== 'CONNECTED', onclick: async () => {
@@ -148,6 +176,7 @@ function integrationCard(health) {
     vm.simulated ? h('p', { class: 'banner' }, 'Simulated provider — no data is exchanged with Booking.com.') : null,
     h('dl', { class: 'details' },
       h('dt', {}, 'Property'), h('dd', {}, vm.property),
+      vm.connectedOtas ? [h('dt', {}, 'Connected OTAs'), h('dd', {}, vm.connectedOtas.join(', ') || 'None active – map a channel in Channex')] : null,
       h('dt', {}, 'Enabled capabilities'), h('dd', {}, vm.capabilities.join(', ') || 'None'),
       h('dt', {}, 'Connection health'), h('dd', {}, vm.health),
       h('dt', {}, 'Last successful sync'), h('dd', {}, vm.lastSuccessfulSync === 'Never' ? 'Never' : fmt(vm.lastSuccessfulSync)),
@@ -214,14 +243,22 @@ async function renderReservations(main) {
   const rows = (await api('/api/reservations')).data;
   if (!rows.length) { main.append(h('p', { class: 'muted' }, 'No reservations yet.')); return; }
   const tone = { CONFIRMED: 'success', MODIFIED: 'warning', CANCELLED: 'danger' };
-  main.append(h('div', { class: 'panel' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Booking', 'Guest', 'Check-in', 'Check-out', 'Rooms', 'Total', 'Status', 'Rev.'].map((t) => h('th', {}, t)))),
+  main.append(h('div', { class: 'panel table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Booking', 'Channel', 'Guest', 'Check-in', 'Check-out', 'Rooms', 'Total', 'Status', 'Rev.'].map((t) => h('th', {}, t)))),
     h('tbody', {}, rows.map((r) => h('tr', {},
-      h('td', {}, r.externalBookingId), h('td', {}, r.guestName ?? '—'), h('td', {}, r.checkIn ?? '—'), h('td', {}, r.checkOut ?? '—'),
-      h('td', {}, (r.rooms ?? []).map((x) => x.roomName ?? x.roomTypeCode).join(', ') || '—'),
+      h('td', {}, r.otaReservationCode ?? r.externalBookingId), h('td', {}, r.channel ?? '—'), h('td', {}, r.guestName ?? '—'), h('td', {}, r.checkIn ?? '—'), h('td', {}, r.checkOut ?? '—'),
+      h('td', {}, roomsLabel(r.rooms)),
       h('td', {}, r.total ? `${r.total.amount} ${r.total.currency}` : '—'),
       h('td', {}, h('span', { class: `badge ${tone[r.status] ?? ''}` }, r.status)),
       h('td', {}, String(r.revision))))))));
+}
+
+/** "Deluxe Double ×2, Suite" – never shows internal room-type ids. */
+function roomsLabel(rooms = []) {
+  if (!rooms.length) return '—';
+  const counts = new Map();
+  for (const x of rooms) { const k = x.roomName ?? 'Room'; counts.set(k, (counts.get(k) ?? 0) + 1); }
+  return [...counts].map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ');
 }
 
 window.addEventListener('hashchange', () => render());

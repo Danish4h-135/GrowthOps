@@ -7,13 +7,16 @@
 const ENV_LABEL = { TEST: 'TEST', PRODUCTION: 'PRODUCTION', MOCK: 'MOCK (simulated)' };
 const CONN_LABEL = { CONNECTED: 'Connected', DISCONNECTED: 'Disconnected', ERROR: 'Error', PENDING: 'Not connected' };
 const CAP_LABEL = { RESERVATIONS_READ: 'Reservations', MESSAGING_READ: 'Guest messages (read)', MESSAGING_SEND: 'Guest messages (reply)' };
-const TOKEN_LABEL = { NONE: 'No token yet', VALID: 'Valid', EXPIRING: 'Refreshing soon', EXPIRED: 'Expired (will refresh)', ERROR: 'Error' };
+const TOKEN_LABEL = { NONE: 'No token yet', VALID: 'Valid', EXPIRING: 'Refreshing soon', EXPIRED: 'Expired (will refresh)', ERROR: 'Error', API_KEY_VALID: 'API key accepted' };
+const PROVIDER_TITLE = { BOOKING_COM: 'Booking.com', CHANNEX: 'Channex (Booking.com, Expedia, Airbnb, …)' };
+const ENV_LABEL_BY_PROVIDER = { CHANNEX: { TEST: 'TEST (Channex staging)', PRODUCTION: 'PRODUCTION' } };
 
 export function toIntegrationCardViewModel(h) {
   const environment = h?.environment ?? 'TEST';
   return {
-    title: 'Booking.com',
-    environment: ENV_LABEL[environment] ?? environment,
+    title: PROVIDER_TITLE[h?.provider] ?? 'Booking.com',
+    environment: ENV_LABEL_BY_PROVIDER[h?.provider]?.[environment] ?? ENV_LABEL[environment] ?? environment,
+    connectedOtas: h?.provider === 'CHANNEX' ? (h?.connectionTypes ?? []) : null,
     environmentTone: environment === 'PRODUCTION' ? 'danger' : 'warning', // TEST/MOCK always visibly flagged
     simulated: environment === 'MOCK' || h?.simulated === true,
     connection: CONN_LABEL[h?.status] ?? 'Error',

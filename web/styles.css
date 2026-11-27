@@ -61,3 +61,5 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
 th { color: var(--muted); font-weight: 600; }
 .mt { margin-top: 12px; }
+.table-wrap { overflow-x: auto; }
+td { white-space: nowrap; }

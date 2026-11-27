@@ -45,7 +45,7 @@ export function createApp({ env = process.env, store, fetch: fetchImpl = globalT
   const sessions = createSessionCodec(env.SESSION_SECRET);
   const limiter = createLoginLimiter();
   const integrationApi = createIntegrationHandlers({ manager, logger });
-  const app = createAppHandlers({ store, manager, policy, mockAdapter, mockEnabled, logger });
+  const app = createAppHandlers({ store, manager, policy, adapterFactory, mockAdapter, mockEnabled, logger });
   const log = logger.child({ component: 'http' });
 
   function resolveAuth(req) {
@@ -95,6 +95,7 @@ export function createApp({ env = process.env, store, fetch: fetchImpl = globalT
   add('GET', '/api/conversations/:id/messages', app.messages);
   add('POST', '/api/conversations/:id/reply', integrationApi.reply);
   add('GET', '/api/reservations', app.reservations);
+  add('GET', '/api/providers/channex/properties', app.channexProperties);
   if (mockEnabled) add('POST', '/api/dev/mock/:id/simulate', app.simulate);
 
   // --------------------------------------------------------------- server

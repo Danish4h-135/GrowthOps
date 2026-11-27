@@ -8,3 +8,4 @@ data/
 push-to-github.bat
 commit-message.txt
 push-log.txt
+restart-log.txt

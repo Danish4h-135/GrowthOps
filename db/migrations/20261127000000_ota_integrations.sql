@@ -47,9 +47,9 @@ create table if not exists public.ota_integrations (
   id                      uuid primary key default gen_random_uuid(),
   organization_id         uuid not null references public.organizations(id) on delete cascade,
   property_id             uuid not null,
-  provider                text not null check (provider in ('BOOKING_COM')),
+  provider                text not null check (provider in ('BOOKING_COM', 'CHANNEX')),
   environment             text not null check (environment in ('TEST', 'PRODUCTION', 'MOCK')),
-  external_property_id    text not null check (external_property_id ~ '^[0-9]{1,12}$'),
+  external_property_id    text not null check (external_property_id ~ '^([0-9]{1,12}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'),
   external_property_name  text,
   status                  text not null default 'PENDING' check (status in ('PENDING','CONNECTED','DISCONNECTED','ERROR')),
   capabilities            text[] not null default '{}',
@@ -113,6 +113,8 @@ create table if not exists public.ota_reservations (
   total_amount          numeric(14,4),
   total_currency        char(3),
   comments              text,
+  ota_name              text,              -- originating OTA, e.g. 'Booking.com' (via Channex)
+  ota_reservation_code  text,
   revision              int not null default 1,
   fingerprint           text not null,     -- sha256 of normalized payload; equal => duplicate event
   provider_created_at   text,

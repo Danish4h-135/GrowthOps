@@ -4,14 +4,14 @@
  * Every read goes through the tenant-scoped store with ctx built from `auth`.
  */
 import { OtaError, ErrorCategory, isOtaError } from '../../src/ota/errors.js';
-import { Environment, ReservationEventKind, ReservationStatus } from '../../src/ota/domain.js';
+import { Environment, Provider, ReservationEventKind, ReservationStatus, otaLabel } from '../../src/ota/domain.js';
 import { mockReservation, mockMessage } from '../../src/ota/providers/mock/MockBookingComAdapter.js';
 import { silentLogger } from '../../src/ota/logger.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid = (v, n) => { if (typeof v !== 'string' || !UUID.test(v)) throw new OtaError(ErrorCategory.INVALID_PAYLOAD, { detail: `${n} must be a uuid` }); return v; };
 
-export function createAppHandlers({ store, manager, policy, mockAdapter, mockEnabled, logger = silentLogger }) {
+export function createAppHandlers({ store, manager, policy, adapterFactory, mockAdapter, mockEnabled, logger = silentLogger }) {
   const ctxOf = (a) => ({ organizationId: a.organizationId, userId: a.userId });
   const wrap = (fn, { admin = false } = {}) => async (req) => {
     if (!req.auth) return { status: 401, body: { category: 'UNAUTHENTICATED', message: 'Sign in required.' } };
@@ -19,7 +19,10 @@ export function createAppHandlers({ store, manager, policy, mockAdapter, mockEna
     try {
       return { status: 200, body: await fn(ctxOf(req.auth), req.params ?? {}, req.body ?? {}, req.auth) };
     } catch (err) {
-      if (isOtaError(err)) return { status: err.category === ErrorCategory.NOT_FOUND ? 404 : err.category === ErrorCategory.INVALID_PAYLOAD ? 400 : 409, body: err.toPublic() };
+      if (isOtaError(err)) {
+        const status = { NOT_FOUND: 404, INVALID_PAYLOAD: 400, CONFIGURATION: 503, AUTHENTICATION: 502, MISSING_PERMISSION: 502, TIMEOUT: 504, NETWORK: 502, PROVIDER_SERVER_ERROR: 502, RATE_LIMITED: 429 }[err.category] ?? 409;
+        return { status, body: err.toPublic() };
+      }
       logger.error('app handler crashed', { error: err });
       return { status: 500, body: { category: 'INTERNAL', message: 'Something went wrong.' } };
     }
@@ -34,6 +37,7 @@ export function createAppHandlers({ store, manager, policy, mockAdapter, mockEna
         role: auth.role,
         organizations: user.memberships.map((m) => ({ id: m.organizationId, name: store.organizations.get(m.organizationId)?.name ?? null, role: m.role })),
         environments: policy.allowedEnvironments,
+        providers: policy.providerEnvironments ?? { BOOKING_COM: policy.allowedEnvironments },
         manualActions: policy.manualActions ?? [],
         mockEnabled,
       };
@@ -55,8 +59,8 @@ export function createAppHandlers({ store, manager, policy, mockAdapter, mockEna
         const guest = c.guestId ? store.guests.get(c.guestId) : null;
         const res = c.reservationId ? store.reservations.get(c.reservationId) : null;
         out.push({
-          id: c.id, channel: c.channel, conversationType: c.conversationType, lastMessageAt: c.lastMessageAt,
-          guestName: guest?.organizationId === ctx.organizationId ? (guest.displayName || [guest.firstName, guest.lastName].filter(Boolean).join(' ') || null) : null,
+          id: c.id, channel: otaLabel(c.channel) ?? c.channel, conversationType: c.conversationType, lastMessageAt: c.lastMessageAt,
+          guestName: guest?.organizationId === ctx.organizationId ? (guest.displayName || fullName(guest.firstName, guest.lastName)) : null,
           reservation: res?.organizationId === ctx.organizationId ? { id: res.id, externalBookingId: res.externalBookingId, checkIn: res.checkIn, checkOut: res.checkOut, status: res.status } : null,
           lastMessage: last ? { content: last.content.slice(0, 140), direction: last.direction, sentAt: last.sentAt } : null,
           messageCount: msgs.length,
@@ -80,11 +84,21 @@ export function createAppHandlers({ store, manager, policy, mockAdapter, mockEna
         const g = r.guestId ? store.guests.get(r.guestId) : null;
         return {
           id: r.id, integrationId: r.integrationId, externalBookingId: r.externalBookingId, status: r.status, checkIn: r.checkIn, checkOut: r.checkOut,
-          guestName: g?.organizationId === ctx.organizationId ? [g.firstName, g.lastName].filter(Boolean).join(' ') || null : null,
+          guestName: g?.organizationId === ctx.organizationId ? fullName(g.firstName, g.lastName) : null,
           rooms: r.rooms, total: r.total, revision: r.revision, updatedAt: r.updatedAt,
+          channel: r.otaName ?? (store.integrations.get(r.integrationId)?.provider === Provider.BOOKING_COM ? 'Booking.com' : null),
+          otaReservationCode: r.otaReservationCode ?? r.externalBookingId,
         };
       }).sort((a, b) => String(a.checkIn).localeCompare(String(b.checkIn)));
     }),
+
+    /** Channex properties visible to the server's Channex API key (admin picker). Read-only. */
+    channexProperties: wrap(async () => {
+      const envs = policy.providerEnvironments?.[Provider.CHANNEX] ?? [];
+      if (!envs.length) throw new OtaError(ErrorCategory.CONFIGURATION, { detail: 'MANUAL ACTION REQUIRED: set CHANNEX_API_KEY' });
+      const adapter = adapterFactory({ provider: Provider.CHANNEX, environment: envs[0] });
+      return adapter.listProperties();
+    }, { admin: true }),
 
     /**
      * DEV ONLY – push simulated events into the MOCK provider for one of the
@@ -130,6 +144,14 @@ export function createAppHandlers({ store, manager, policy, mockAdapter, mockEna
       }
     }, { admin: true }),
   };
+}
+
+/** "Ada" + "Lovelace" -> "Ada Lovelace"; avoids "Ada Lovelace Ada Lovelace" when an OTA repeats the full name in both fields. */
+function fullName(first, last) {
+  const f = (first ?? '').trim(); const l = (last ?? '').trim();
+  if (!f || !l) return f || l || null;
+  if (f.toLowerCase() === l.toLowerCase() || f.toLowerCase().endsWith(` ${l.toLowerCase()}`)) return f;
+  return `${f} ${l}`;
 }
 
 function addDay(d) {

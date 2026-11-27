@@ -22,7 +22,11 @@ import { silentLogger } from './logger.js';
 
 const EXTERNAL_PROPERTY_ID_RULES = {
   [Provider.BOOKING_COM]: /^\d{1,12}$/, // Booking.com property (hotel) ids are integers
+  [Provider.CHANNEX]: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, // Channex property UUID
 };
+
+/** Providers whose TEST environment is a shared production system, so TEST properties must be allowlisted. */
+const TEST_ALLOWLIST_REQUIRED = new Set([Provider.BOOKING_COM]);
 
 /** Errors that mean the integration itself is broken (vs. a transient provider issue). */
 const INTEGRATION_BREAKING = new Set([
@@ -102,13 +106,14 @@ export class OTAManager {
   async createIntegration(ctx, { propertyId, provider, environment, externalPropertyId, credentialRef = null }) {
     if (!Object.values(Provider).includes(provider)) throw new OtaError(ErrorCategory.INVALID_PAYLOAD, { detail: 'unknown provider' });
     if (!Object.values(Environment).includes(environment)) throw new OtaError(ErrorCategory.INVALID_PAYLOAD, { detail: 'unknown environment' });
-    if (!this.policy.allowedEnvironments.includes(environment)) {
+    const allowedForProvider = this.policy.providerEnvironments?.[provider] ?? this.policy.allowedEnvironments;
+    if (!allowedForProvider.includes(environment)) {
       throw new OtaError(ErrorCategory.CONFIGURATION, { detail: `environment ${environment} not enabled on this deployment` });
     }
-    const ext = String(externalPropertyId ?? '').trim();
+    const ext = String(externalPropertyId ?? '').trim().toLowerCase();
     const rule = EXTERNAL_PROPERTY_ID_RULES[provider];
     if (!rule.test(ext)) throw new OtaError(ErrorCategory.INVALID_PAYLOAD, { detail: 'externalPropertyId has invalid format' });
-    if (environment === Environment.TEST) {
+    if (environment === Environment.TEST && TEST_ALLOWLIST_REQUIRED.has(provider)) {
       const allow = this.policy.testPropertyAllowlist?.[provider] ?? [];
       if (allow.length === 0) {
         throw new OtaError(ErrorCategory.CONFIGURATION, { detail: 'MANUAL ACTION REQUIRED: no TEST property configured (BOOKINGCOM_TEST_PROPERTY_ID)' });
@@ -202,6 +207,7 @@ export class OTAManager {
       propertyId: integ.externalPropertyId,
       propertyName: integ.externalPropertyName,
       capabilities: integ.capabilities,
+      connectionTypes: integ.connectionTypes ?? [],
       lastSuccessfulSyncAt: integ.lastSuccessfulSyncAt,
       lastHealthCheckAt: integ.lastHealthCheckAt,
       lastError: integ.lastError,
@@ -276,6 +282,7 @@ export class OTAManager {
       status: r.status,
       checkIn: r.checkIn, checkOut: r.checkOut,
       rooms: r.rooms, total: r.total, comments: r.comments ?? null,
+      otaName: r.otaName ?? null, otaReservationCode: r.otaReservationCode ?? null,
       providerCreatedAt: r.providerCreatedAt ?? null,
       providerUpdatedAt: r.providerUpdatedAt ?? null,
       fingerprint,
@@ -354,7 +361,7 @@ export class OTAManager {
           externalReservationId: m.externalReservationId,
           reservationId: reservation?.id ?? null,
           guestId,
-          channel: integ.provider,
+          channel: m.channel ?? integ.provider,
         });
         if (!conv.lastMessageAt || conv.lastMessageAt < m.sentAt) {
           await this.repo.upsertConversation(ctx, integ.id, m.externalConversationId, { lastMessageAt: m.sentAt });

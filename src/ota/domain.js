@@ -15,9 +15,17 @@
 import { OtaError, ErrorCategory } from './errors.js';
 
 export const Provider = Object.freeze({
-  BOOKING_COM: 'BOOKING_COM',
-  // future: MAKEMYTRIP, AGODA, EXPEDIA
+  BOOKING_COM: 'BOOKING_COM', // Booking.com Connectivity API (direct)
+  CHANNEX: 'CHANNEX',         // Channex.io channel manager – Booking.com, Expedia, Airbnb, Agoda, … via one API
+  // future: MAKEMYTRIP (MakeMyTrip + Goibibo), AGODA, EXPEDIA direct
 });
+
+/** Human label for the OTA a reservation/conversation came from. */
+export const OTA_LABELS = Object.freeze({
+  BookingCom: 'Booking.com', 'Booking.com': 'Booking.com', BOOKING_COM: 'Booking.com',
+  Airbnb: 'Airbnb', AirBNB: 'Airbnb', Expedia: 'Expedia', Agoda: 'Agoda', MakeMyTrip: 'MakeMyTrip', Goibibo: 'Goibibo',
+});
+export const otaLabel = (code) => (code == null ? null : OTA_LABELS[code] ?? String(code));
 
 export const Environment = Object.freeze({
   TEST: 'TEST',
